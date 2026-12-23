@@ -1,0 +1,48 @@
+workflows:
+  musicdl-ios:
+    name: MusicDL LiveContainer unsigned IPA
+    instance_type: mac_mini_m2
+    max_build_duration: 45
+    environment:
+      xcode: latest
+      vars:
+        IOS_UNSIGNED_ONLY: "1"
+        IOS_APP_ID: "com.guohuiyuan.musicdl"
+    scripts:
+      - name: Prepare Go and verify LiveContainer patch
+        script: |
+          set -euo pipefail
+          test -s desktop_app/home_ios.go || { echo "Missing desktop_app/home_ios.go"; exit 1; }
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          python3 - <<'PY'
+          import json, urllib.request, hashlib, pathlib, subprocess, os, platform
+          def fetch(url):
+              with urllib.request.urlopen(url, timeout=120) as r:
+                  return r.read()
+          releases = json.loads(fetch("https://go.dev/dl/?mode=json&include=all"))
+          arch = {"arm64":"arm64","x86_64":"amd64"}[platform.machine()]
+          f = next(f for v in releases if v["stable"] and v["version"].startswith("go1.25.") for f in v["files"] if f["os"]=="darwin" and f["arch"]==arch and f["kind"]=="archive")
+          print(f["filename"])
+          data = fetch("https://go.dev/dl/" + f["filename"])
+          if hashlib.sha256(data).hexdigest() != f["sha256"]:
+              raise SystemExit("Go archive checksum mismatch")
+          dest = pathlib.Path(os.environ["HOME"])/"musicdl-toolchain"
+          dest.mkdir(exist_ok=True)
+          subprocess.run(["tar","-xzf","-","-C",str(dest)],input=data,check=True)
+          PY
+          unset GOROOT
+          export PATH="$HOME/musicdl-toolchain/go/bin:$PATH"
+          go version
+          GOOS=ios GOARCH=arm64 CGO_ENABLED=1 go list -f '{{range .CgoFiles}}{{println .}}{{end}}' ./desktop_app | grep -Fx home_ios.go
+      - name: Build and validate unsigned IPA
+        script: |
+          set -euo pipefail
+          unset GOROOT
+          export PATH="$HOME/musicdl-toolchain/go/bin:$PATH"
+          bash package_ios.sh
+          shasum -a 256 -c music-dl-ios-unsigned.ipa.sha256
+          unzip -tq music-dl-ios-unsigned.ipa
+    artifacts:
+      - music-dl-ios-unsigned.ipa
+      - music-dl-ios-unsigned.ipa.sha256
