@@ -7,12 +7,19 @@ workflows:
       xcode: latest
       vars:
         IOS_UNSIGNED_ONLY: "1"
+        IOS_LC_COMPAT: "1"
         IOS_APP_ID: "com.guohuiyuan.musicdl"
     scripts:
       - name: Prepare Go and verify LiveContainer patch
         script: |
           set -euo pipefail
           test -s desktop_app/home_ios.go || { echo "Missing desktop_app/home_ios.go"; exit 1; }
+          test -s desktop_app/startup_entry_ios.c || { echo "Missing native startup shim"; exit 1; }
+          cc -Wall -Wextra -Werror desktop_app/testdata/startup_vector_test.c -o /tmp/musicdl-vector-test
+          /tmp/musicdl-vector-test
+          cc -Wall -Wextra -Werror -Dmain=musicDLMockGoMain -c desktop_app/startup_entry_ios.c -o /tmp/musicdl-entry.o
+          cc -Wall -Wextra -Werror desktop_app/testdata/startup_entry_test.c /tmp/musicdl-entry.o -o /tmp/musicdl-entry-test
+          /tmp/musicdl-entry-test
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
           python3 - <<'PY'
@@ -34,7 +41,9 @@ workflows:
           unset GOROOT
           export PATH="$HOME/musicdl-toolchain/go/bin:$PATH"
           go version
+          go test desktop_app/startup_dirs.go desktop_app/startup_dirs_test.go
           GOOS=ios GOARCH=arm64 CGO_ENABLED=1 go list -f '{{range .CgoFiles}}{{println .}}{{end}}' ./desktop_app | grep -Fx home_ios.go
+          GOOS=ios GOARCH=arm64 CGO_ENABLED=1 go list -f '{{range .CFiles}}{{println .}}{{end}}' ./desktop_app | grep -Fx startup_entry_ios.c
       - name: Build and validate unsigned IPA
         script: |
           set -euo pipefail

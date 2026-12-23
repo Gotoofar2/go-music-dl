@@ -23,10 +23,16 @@ IOS_OUTPUT="${IOS_OUTPUT:-music-dl-ios.ipa}"
 IOS_UNSIGNED_OUTPUT="${IOS_UNSIGNED_OUTPUT:-music-dl-ios-unsigned.ipa}"
 IOS_UNSIGNED_ONLY="${IOS_UNSIGNED_ONLY:-0}"
 IOS_MIN_SDK="${IOS_MIN_SDK:-13}"
+IOS_LC_COMPAT="${IOS_LC_COMPAT:-0}"
 IOS_PROVISION_PROFILE="${IOS_PROVISION_PROFILE:-${GOGIO_SIGNKEY:-}}"
 
 TMP_ROOT="$(mktemp -d)"
 trap 'rm -rf "$TMP_ROOT"' EXIT
+LC_LDFLAGS=()
+if [[ "$IOS_LC_COMPAT" == "1" ]]; then
+  # The link map lets us prove the stripped Mach-O uses our wrapper at LC_MAIN.
+  LC_LDFLAGS=(-ldflags "-extldflags=-Wl,-e,_MusicDLEntry,-map,$TMP_ROOT/lc-entry.map")
+fi
 
 echo "iOS app id: $IOS_APP_ID"
 echo "iOS version: $VERSION"
@@ -140,6 +146,9 @@ verify_app_bundle() {
     exit 1
   fi
 
+  if [[ "$IOS_LC_COMPAT" == "1" ]]; then
+    python3 "$SCRIPT_DIR/tools/verify_ios_entry.py" "$executable" "$TMP_ROOT/lc-entry.map"
+  fi
   echo "Verified iOS bundle: executable=$executable_name archs=$archs minimumOS=$minimum_os"
 }
 
@@ -175,6 +184,7 @@ build_unsigned_package() {
   set +e
   HOME="$empty_home" GOPATH="$GO_GOPATH" GOMODCACHE="$GO_GOMODCACHE" GOCACHE="$GO_GOCACHE" "$GOGIO_BIN" -target ios \
     -buildmode exe \
+    "${LC_LDFLAGS[@]}" \
     -work \
     -o "../$IOS_UNSIGNED_OUTPUT" \
     -appid "$IOS_APP_ID" \
@@ -235,6 +245,7 @@ EOF
   pushd "$SCRIPT_DIR/desktop_app" >/dev/null
   "$GOGIO_BIN" -target ios \
     -buildmode exe \
+    "${LC_LDFLAGS[@]}" \
     -o "../$IOS_OUTPUT" \
     -appid "$IOS_APP_ID" \
     -name MusicDL \
