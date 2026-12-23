@@ -30,6 +30,9 @@ type webTag struct{}
 // Set by webresume_ios.go. Other platforms keep their own lifecycle handling.
 var watchWebView func(app.ViewEvent, string)
 
+// iOS installs a stage-only trace before main; other platforms do nothing.
+var traceStartup = func(string) {}
+
 type desktopApp struct {
 	window *app.Window
 	ops    op.Ops
@@ -57,6 +60,7 @@ type desktopApp struct {
 	playbackActive          bool
 	playbackMetadata        playbackMetadata
 	pendingTVNavigation     []string
+	tracedFirstFrame        bool
 }
 
 const (
@@ -331,10 +335,13 @@ const historyBackScript = `(function () {
 })();`
 
 func main() {
+	traceStartup("go-main")
 	path, err := app.DataDir()
 	if err != nil {
+		traceStartup("data-dir-failed")
 		log.Fatal(err)
 	}
+	traceStartup("data-dir-ready")
 	os.Setenv("MUSIC_DL_CONFIG_DB", path+"/settings.db")
 	os.Setenv("MUSIC_DL_COOKIE_FILE", path+"/cookies.json")
 	if runtime.GOOS == "ios" {
@@ -343,11 +350,18 @@ func main() {
 		os.Setenv("MUSIC_DL_FAVORITES_DB", filepath.Join(path, "favorites.db"))
 		home, err := os.UserHomeDir()
 		if err != nil {
+			traceStartup("home-failed")
+			log.Fatal(err)
+		}
+		if err := prepareIOSDirectories(home, path); err != nil {
+			traceStartup("prepare-ios-dirs-failed")
 			log.Fatal(err)
 		}
 		if err := os.Chdir(filepath.Join(home, "Documents")); err != nil {
+			traceStartup("documents-chdir-failed")
 			log.Fatalf("open iOS Documents: %v", err)
 		}
+		traceStartup("documents-ready")
 	}
 	configureAppUpdates(path)
 
@@ -356,12 +370,17 @@ func main() {
 
 	go func() {
 		window.Option(app.Title("music-dl"))
+		traceStartup("event-loop")
 		if err := newDesktopApp(window, initialNav).run(); err != nil {
+			traceStartup("event-loop-error")
 			log.Fatal(err)
 		}
+		traceStartup("event-loop-exit")
 		os.Exit(0)
 	}()
+	traceStartup("gio-main")
 	app.Main()
+	traceStartup("gio-main-returned")
 }
 
 func newDesktopApp(window *app.Window, initialNav <-chan initialNavigationResult) *desktopApp {
@@ -375,9 +394,11 @@ func (a *desktopApp) run() error {
 	for {
 		switch evt := gioplugins.Hijack(a.window).(type) {
 		case app.DestroyEvent:
+			traceStartup("destroy-event")
 			a.stopPlaybackPlatform()
 			return evt.Err
 		case app.ViewEvent:
+			traceStartup("view-event")
 			if watchWebView != nil {
 				watchWebView(evt, appshell.AppURL(appshell.DefaultPort))
 			}
@@ -385,6 +406,10 @@ func (a *desktopApp) run() error {
 			a.requestStoragePermission(evt)
 			a.requestAndroidWebViewFocus(evt)
 		case app.FrameEvent:
+			if !a.tracedFirstFrame {
+				traceStartup("first-frame")
+				a.tracedFirstFrame = true
+			}
 			a.handleFrame(evt)
 		}
 	}
